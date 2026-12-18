@@ -63,6 +63,9 @@ main{position:relative;z-index:1}
 .setup{max-width:760px;margin:8vh auto;padding:0 20px;display:grid;gap:22px}
 .card{background:#ffffff12;border-radius:20px;padding:22px}
 .err{color:#ffb3b3}
+.speaker{width:min(16vh,140px);color:var(--gold);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.12)}}
+@media (prefers-reduced-motion:reduce){.speaker{animation:none}}
 .zoom{height:32vh;aspect-ratio:4/3;max-width:100%;align-self:center;overflow:hidden;border-radius:18px;background:#000}
 .zoom img{width:100%;height:100%;object-fit:cover;display:block}
 @media (prefers-reduced-motion:reduce){.zoom img{transition:none!important}}
@@ -117,7 +120,9 @@ function Host(){
   let peer = null, peerReady = false, peerErr = '';
   const conns = {};         // pid -> connection
   let answers = {};         // pid -> {v, at}
-  let qStart = 0, qEnd = 0, tick = null, reveal = null, setupErr = '';
+  let qStart = 0, qEnd = 0, tick = null, reveal = null, setupErr = '', audio = null, audioSrc = '';
+  const playSound = () => { const it = item(); if (!it || !it.audio) return; try { if (!audio || audioSrc !== it.audio) { audio && audio.pause(); audio = new Audio(it.audio); audioSrc = it.audio; } audio.currentTime = 0; audio.play().catch(() => {}); } catch {} };
+  const stopSound = () => { try { audio && audio.pause(); } catch {} };
 
   const items = () => S.game ? S.game.items : [];
   const item = () => items()[S.idx];
@@ -130,11 +135,12 @@ function Host(){
 
   function validate(g){
     if (!g || !Array.isArray(g.items) || !g.items.length) throw new Error('The file has no "items" list.');
-    const kinds = ['round','mc','tf','closest','order','vote','tap','zoom'];
+    const kinds = ['round','mc','tf','closest','order','vote','tap','zoom','sound'];
     g.items.forEach((it, i) => {
       if (!kinds.includes(it.kind)) throw new Error(`Item ${i+1} has an unknown kind "${it.kind}".`);
       if (it.kind === 'zoom' && !/^data:image\//.test(it.img || '')) throw new Error(`Item ${i+1} (zoom) needs a photo.`);
-      if ((it.kind === 'mc' || it.kind === 'zoom') && (!Array.isArray(it.choices) || typeof it.answer !== 'number')) throw new Error(`Item ${i+1} needs choices and an answer number.`);
+      if (it.kind === 'sound' && !/^data:audio\//.test(it.audio || '')) throw new Error(`Item ${i+1} (sound) needs an audio clip.`);
+      if (['mc','zoom','sound'].includes(it.kind) && (!Array.isArray(it.choices) || typeof it.answer !== 'number')) throw new Error(`Item ${i+1} needs choices and an answer number.`);
       if (it.kind === 'order' && (!Array.isArray(it.items) || it.items.length < 2)) throw new Error(`Item ${i+1} needs at least 2 things to order.`);
       if (it.kind === 'closest' && typeof it.answer !== 'number') throw new Error(`Item ${i+1} needs a number answer.`);
       if (it.kind === 'vote' && !(it.choices || g.family)) throw new Error(`Item ${i+1} needs choices, or a "family" list at the top.`);
@@ -226,6 +232,7 @@ function Host(){
     const time = (it.time || (it.kind === 'tap' ? 10 : 20));
     qStart = Date.now(); qEnd = qStart + time * 1000;
     S.phase = 'question'; save(); pushState(); render();
+    if (it.kind === 'sound') playSound();
     clearInterval(tick);
     tick = setInterval(() => {
       const grace = it.kind === 'tap' ? 900 : 0;
@@ -233,7 +240,7 @@ function Host(){
     }, 200);
   }
   function endQuestion(){
-    clearInterval(tick);
+    clearInterval(tick); stopSound();
     const it = item();
     const g = scoreItem(it);
     Object.entries(g).forEach(([pid, pts]) => { if (S.players[pid]) { S.players[pid].gain = pts; S.players[pid].score += pts; } });
@@ -249,7 +256,7 @@ function Host(){
       list.forEach((x, i) => { if (i > 0 && better(list[i-1], x)) place = i; g[x.p] = pts[place] ?? 150; });
     };
     let correctText = '', bars = null, extra = '';
-    if (['mc','tf','vote','zoom'].includes(it.kind)) {
+    if (['mc','tf','vote','zoom','sound'].includes(it.kind)) {
       const ch = choicesOf(it);
       const counts = ch.map(() => 0);
       pids.forEach(p => { const v = answers[p].v; if (Number.isInteger(v) && v >= 0 && v < ch.length) counts[v]++; });
@@ -312,6 +319,7 @@ function Host(){
     const status = !peerReady ? `<p class="muted center">${esc(peerErr ? 'Connection: ' + peerErr : 'Connecting to the game server…')}</p>` : '';
     app.innerHTML = `<div class="tv">${header()}${h}${status}</div>`;
     const nb = document.getElementById('next'); if (nb) nb.onclick = next;
+    const rp = document.getElementById('replay'); if (rp) rp.onclick = playSound;
     const sk = document.getElementById('skip'); if (sk) sk.onclick = endQuestion;
     const rs = document.getElementById('restart'); if (rs) rs.onclick = () => { if (rs.dataset.sure) resetGame(); else { rs.dataset.sure = 1; rs.textContent = 'Click again to wipe scores'; } };
     const zi = document.getElementById('zimg');
@@ -376,10 +384,11 @@ function Host(){
     const live = Object.keys(S.players).filter(online).length;
     const got = Object.keys(answers).length;
     let body = '';
-    if (['mc','tf','vote','zoom'].includes(it.kind)) body = `<div class="choices">${choicesOf(it).map((c, i) => `<div class="choice" style="background:${COLORS[i % COLORS.length]}">${esc(c)}</div>`).join('')}</div>`;
+    if (['mc','tf','vote','zoom','sound'].includes(it.kind)) body = `<div class="choices">${choicesOf(it).map((c, i) => `<div class="choice" style="background:${COLORS[i % COLORS.length]}">${esc(c)}</div>`).join('')}</div>`;
     if (it.kind === 'closest') body = `<div class="mid center">Type your best guess on your phone${it.unit ? ` (in ${esc(it.unit)})` : ''}.</div>`;
     if (it.kind === 'order') body = `<div class="chips">${S.shuffled.map(s => `<span class="chip">${esc(s)}</span>`).join('')}</div><div class="mid muted">Put them in order on your phone.</div>`;
     if (it.kind === 'tap') body = `<div class="huge center">TAP! TAP! TAP!</div>`;
+    if (it.kind === 'sound') body = `<div class="row" style="justify-content:center"><div class="speaker" aria-hidden="true"><svg viewBox="0 0 64 64" width="100%"><path d="M10 24h10l14-12v40L20 40H10z" fill="currentColor"/><path d="M42 22c4 5 4 15 0 20M48 16c8 9 8 23 0 32" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round"/></svg></div><button class="ghost" id="replay">Play again</button></div>` + body;
     const img = it.kind === 'zoom' ? `<div class="zoom"><img id="zimg" src="${esc(it.img)}" alt="" style="transform-origin:${Number(it.fx ?? 50)}% ${Number(it.fy ?? 50)}%;transform:scale(${1 + (Number(it.zoom || 8) - 1) * Math.max(0, qEnd - Date.now()) / ((it.time || 20) * 1000)})"></div>`
       : it.img && /^data:image\//.test(it.img) ? `<img src="${esc(it.img)}" alt="" style="max-height:34vh;max-width:100%;border-radius:16px;align-self:center">` : '';
     return `<div class="stage">
@@ -403,7 +412,8 @@ function Host(){
     const bars = r.bars ? `<div class="board">${r.bars.map(b => `<div class="bar" style="${b.win ? '' : 'opacity:.55'}"><div>${esc(b.label)}</div>${b.raw ? `<div class="g">${esc(b.n)}</div>` : `<span style="width:${100 * b.n / max}%"></span>`}<div>${b.raw ? '' : b.n}</div></div>`).join('')}</div>` : '';
     const scorers = ranked().filter(p => p.gain > 0).sort((a, b) => b.gain - a.gain).slice(0, 5)
       .map(p => `<span class="chip">${esc(p.name)} +${p.gain}</span>`).join('');
-    const answerHtml = it.kind === 'order'
+    const answerHtml = it.kind === 'sound' ? `<div class="row"><div class="huge">${esc(r.correctText)}</div><button class="ghost" id="replay">Hear it again</button></div>`
+      : it.kind === 'order'
       ? `<div class="board">${it.items.map((s, i) => `<div class="brow" style="grid-template-columns:3ch minmax(0,1fr)"><span>${i + 1}</span><span>${esc(s)}</span></div>`).join('')}</div>`
       : it.kind === 'zoom' ? `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:3vw;align-items:center"><img src="${esc(it.img)}" alt="" style="max-height:46vh;max-width:100%;border-radius:16px;justify-self:end"><div class="big" style="color:var(--gold)">${esc(r.correctText)}</div></div>`
       : `<div class="huge">${esc(r.correctText)}</div>`;
@@ -504,7 +514,7 @@ function Player(code){
   function renderQ(d){
     const end = Date.now() + d.left * 1000, total = Math.max(d.left, 1) * 1000;
     let body = '';
-    if (['mc','tf','vote','zoom'].includes(d.kind)) body = `<div class="pchoices">${d.choices.map((c, i) => `<button data-i="${i}" style="background:${COLORS[i % COLORS.length]}">${esc(c)}</button>`).join('')}</div>`;
+    if (['mc','tf','vote','zoom','sound'].includes(d.kind)) body = `<div class="pchoices">${d.choices.map((c, i) => `<button data-i="${i}" style="background:${COLORS[i % COLORS.length]}">${esc(c)}</button>`).join('')}</div>`;
     if (d.kind === 'closest') body = `<form id="cf"><p><input id="num" inputmode="decimal" placeholder="Your guess${d.unit ? ' (' + esc(d.unit) + ')' : ''}" required></p><button style="width:100%">Lock it in</button></form>`;
     if (d.kind === 'order') body = `<div class="ord" id="ord"></div><button id="osub" style="width:100%">Lock it in</button>`;
     if (d.kind === 'tap') body = `<button class="tapbtn" id="tap">TAP!<br><span id="tc">0</span></button>`;
