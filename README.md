@@ -1,1 +1,20 @@
-# family-christmas-game
+# Family Christmas game
+
+TV + phone party game (trivia and mini games, individual points). No accounts needed.
+
+- index.html: whole game. Opened plainly = TV/host screen. Opened with ?g=CODE = phone screen.
+- Networking: PeerJS (lib/peerjs.min.js, v1.5.4) over the free PeerJS cloud server; phones connect peer-to-peer to the TV laptop. Phones should be on the home Wi-Fi.
+- Host state is kept in the laptop's localStorage, so a refresh offers "Resume".
+- The family's real questions live in a separate .json file loaded on the TV with the file picker, so it never goes online.
+
+## Game file format
+{ "title": "...", "family": ["Mom", ...], "items": [ ... ] }
+Item kinds:
+- round:   { "kind":"round", "title":"...", "subtitle":"..." } title card
+- mc:      { "kind":"mc", "prompt":"...", "choices":[...], "answer":<index>, "time":15, "img":"data:image/jpeg;base64,..." (optional) }
+- tf:      { "kind":"tf", "prompt":"...", "answer":true }
+- closest: { "kind":"closest", "prompt":"...", "answer":37, "unit":"cookies" }  nearest guesses win
+- order:   { "kind":"order", "prompt":"...", "items":[correct order...] }
+- vote:    { "kind":"vote", "prompt":"Who's most likely to...", "choices":[optional, defaults to family] } majority voters score
+- tap:     { "kind":"tap", "prompt":"...", "time":10 } tap race
+Scoring: mc/tf 500 + up to 500 speed bonus; closest/tap 1000/700/400 then 150; order 1000 x share in right spot; vote 500 with majority, 100 otherwise.

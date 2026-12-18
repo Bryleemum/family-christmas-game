@@ -1,0 +1,24 @@
+{
+  "title": "Family Christmas Showdown",
+  "family": ["Mom", "Dad", "Ben", "Brad", "Sister", "Pappy", "Poppop", "Mommom"],
+  "items": [
+    { "kind": "round", "title": "Round 1: Warm-up", "subtitle": "Faster answers earn more points" },
+    { "kind": "mc", "prompt": "Which reindeer has a red nose?", "choices": ["Dasher", "Rudolph", "Comet", "Blitzen"], "answer": 1, "time": 15 },
+    { "kind": "tf", "prompt": "Candy canes were first made in Germany.", "answer": true, "time": 12 },
+
+    { "kind": "round", "title": "Round 2: Who said it?", "subtitle": "Pick the family member" },
+    { "kind": "mc", "prompt": "Who always says \"If you watch, it costs extra\"?", "choices": ["Dad", "Pappy", "Ben", "Mom"], "answer": 0, "time": 15 },
+
+    { "kind": "round", "title": "Round 3: Closest guess wins", "subtitle": "Type a number. Nearest guess gets the most points" },
+    { "kind": "closest", "prompt": "How many cookies did Santa get last year?", "answer": 37, "unit": "cookies", "time": 20 },
+
+    { "kind": "round", "title": "Round 4: Put it in order", "subtitle": "Oldest to newest" },
+    { "kind": "order", "prompt": "Put these in order, first to last", "items": ["Thanksgiving", "Christmas Eve", "Christmas", "New Year's Day"], "time": 30 },
+
+    { "kind": "round", "title": "Mini game: Who's most likely to…", "subtitle": "Vote with the majority to score" },
+    { "kind": "vote", "prompt": "Who's most likely to fall asleep during the movie?", "time": 15 },
+
+    { "kind": "round", "title": "Mini game: Tap frenzy", "subtitle": "Tap as fast as you can" },
+    { "kind": "tap", "prompt": "Help Santa's sleigh take off! Tap tap tap!", "time": 10 }
+  ]
+}
