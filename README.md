@@ -17,4 +17,5 @@ Item kinds:
 - order:   { "kind":"order", "prompt":"...", "items":[correct order...] }
 - vote:    { "kind":"vote", "prompt":"Who's most likely to...", "choices":[optional, defaults to family] } majority voters score
 - tap:     { "kind":"tap", "prompt":"...", "time":10 } tap race
+- zoom:    { "kind":"zoom", "prompt":"What is this?", "img":"data:image/...", "fx":50, "fy":50, "zoom":8, "choices":[...], "answer":<index>, "time":20 }  photo starts zoomed in on (fx%,fy%) and zooms out; scored like mc
 Scoring: mc/tf 500 + up to 500 speed bonus; closest/tap 1000/700/400 then 150; order 1000 x share in right spot; vote 500 with majority, 100 otherwise.
