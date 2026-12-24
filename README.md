@@ -4,7 +4,7 @@ TV + phone party game (trivia and mini games, individual points). No accounts ne
 
 - index.html: whole game. Opened plainly = TV/host screen. Opened with ?g=CODE = phone screen.
 - Networking: PeerJS (lib/peerjs.min.js, v1.5.4) over the free PeerJS cloud server; phones connect peer-to-peer to the TV laptop. Phones should be on the home Wi-Fi.
-- Host state is kept in the laptop's localStorage, so a refresh offers "Resume".
+- Scores are kept in the laptop's localStorage and the loaded game file in IndexedDB, so a refresh offers "Resume".
 - The family's real questions live in a separate .json file loaded on the TV with the file picker, so it never goes online.
 
 ## Game file format
@@ -18,5 +18,5 @@ Item kinds:
 - vote:    { "kind":"vote", "prompt":"Who's most likely to...", "choices":[optional, defaults to family] } majority voters score
 - tap:     { "kind":"tap", "prompt":"...", "time":10 } tap race
 - zoom:    { "kind":"zoom", "prompt":"What is this?", "img":"data:image/...", "fx":50, "fy":50, "zoom":8, "choices":[...], "answer":<index>, "time":20 }  photo starts zoomed in on (fx%,fy%) and zooms out; scored like mc
-- sound:   { "kind":"sound", "prompt":"What's that sound?", "audio":"data:audio/mp4;base64,...", "choices":[...], "answer":<index> }  TV plays the clip (Play again button); scored like mc
+- sound:   { "kind":"sound", "prompt":"What's that sound?", "audio":"data:audio/mp4;base64,...", "choices":[...], "answer":<index> }  TV plays the clip (Play again button); scored like mc. Optional "video":"data:video/mp4;base64,..." is shown with the answer
 Scoring: mc/tf 500 + up to 500 speed bonus; closest/tap 1000/700/400 then 150; order 1000 x share in right spot; vote 500 with majority, 100 otherwise.

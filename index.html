@@ -70,6 +70,10 @@ main{position:relative;z-index:1}
 .zoom img{width:100%;height:100%;object-fit:cover;display:block}
 @media (prefers-reduced-motion:reduce){.zoom img{transition:none!important}}
 
+.vrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:3vw;align-items:center}
+#vslot{justify-self:end}
+#vslot video{display:block;max-height:56vh;max-width:100%;border-radius:16px;background:#000}
+
 /* ---------- Phone ---------- */
 .phone{min-height:100vh;display:flex;flex-direction:column;padding:16px;gap:14px;max-width:560px;margin:0 auto}
 .phone .top{display:flex;justify-content:space-between;font-weight:600}
@@ -102,6 +106,16 @@ const store = {
   get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
+// The game file can hold photos and videos, too big for localStorage, so it lives in IndexedDB.
+const gameStore = {
+  open(){ return new Promise((ok, no) => { const q = indexedDB.open('famgame', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }); },
+  async get(){ try { const db = await this.open(); return await new Promise((ok, no) => { const q = db.transaction('kv').objectStore('kv').get('game'); q.onsuccess = () => ok(q.result || null); q.onerror = () => no(q.error); }); } catch { return null; } },
+  async set(g){ try { const db = await this.open(); db.transaction('kv', 'readwrite').objectStore('kv').put(g, 'game'); } catch {} }
+};
+const blobUrl = dataUrl => {
+  const [head, b64] = dataUrl.split(',');
+  return URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: head.slice(5).split(';')[0] }));
+};
 const rand = (n, abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789') => Array.from({length:n}, () => abc[Math.floor(Math.random()*abc.length)]).join('');
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const code = new URLSearchParams(location.search).get('g');
@@ -116,13 +130,26 @@ function Host(){
   // S is saved so a page refresh doesn't lose scores.
   let S = store.get('famgame-host') || {};
   S = Object.assign({ code:null, game:null, idx:-1, phase:'setup', players:{}, shuffled:null }, S);
-  const save = () => store.set('famgame-host', S);
+  const save = () => store.set('famgame-host', { ...S, game: null });
   let peer = null, peerReady = false, peerErr = '';
   const conns = {};         // pid -> connection
   let answers = {};         // pid -> {v, at}
   let qStart = 0, qEnd = 0, tick = null, reveal = null, setupErr = '', audio = null, audioSrc = '';
   const playSound = () => { const it = item(); if (!it || !it.audio) return; try { if (!audio || audioSrc !== it.audio) { audio && audio.pause(); audio = new Audio(it.audio); audioSrc = it.audio; } audio.currentTime = 0; audio.play().catch(() => {}); } catch {} };
   const stopSound = () => { try { audio && audio.pause(); } catch {} };
+
+  // One <video> element is kept per question, so a re-render (a phone reconnecting) doesn't restart it.
+  let video = null, videoSrc = '';
+  const playVideo = () => { if (video) { video.currentTime = 0; video.play().catch(() => {}); } };
+  const dropVideo = () => { if (video) { video.pause(); URL.revokeObjectURL(video.src); video.remove(); video = null; videoSrc = ''; } };
+  function mountVideo(){
+    const slot = document.getElementById('vslot'), it = item();
+    if (!slot) return dropVideo();
+    if (video && videoSrc === it.video) { const t = video.currentTime, on = !video.paused; slot.append(video); if (on) { video.currentTime = t; video.play().catch(() => {}); } return; }
+    dropVideo();
+    video = document.createElement('video'); video.playsInline = true; video.src = blobUrl(it.video); videoSrc = it.video;
+    slot.append(video); playVideo();
+  }
 
   const items = () => S.game ? S.game.items : [];
   const item = () => items()[S.idx];
@@ -140,6 +167,7 @@ function Host(){
       if (!kinds.includes(it.kind)) throw new Error(`Item ${i+1} has an unknown kind "${it.kind}".`);
       if (it.kind === 'zoom' && !/^data:image\//.test(it.img || '')) throw new Error(`Item ${i+1} (zoom) needs a photo.`);
       if (it.kind === 'sound' && !/^data:audio\//.test(it.audio || '')) throw new Error(`Item ${i+1} (sound) needs an audio clip.`);
+      if (it.video && !/^data:video\//.test(it.video)) throw new Error(`Item ${i+1} has a video that can't be read.`);
       if (['mc','zoom','sound'].includes(it.kind) && (!Array.isArray(it.choices) || typeof it.answer !== 'number')) throw new Error(`Item ${i+1} needs choices and an answer number.`);
       if (it.kind === 'order' && (!Array.isArray(it.items) || it.items.length < 2)) throw new Error(`Item ${i+1} needs at least 2 things to order.`);
       if (it.kind === 'closest' && typeof it.answer !== 'number') throw new Error(`Item ${i+1} needs a number answer.`);
@@ -319,7 +347,8 @@ function Host(){
     const status = !peerReady ? `<p class="muted center">${esc(peerErr ? 'Connection: ' + peerErr : 'Connecting to the game server…')}</p>` : '';
     app.innerHTML = `<div class="tv">${header()}${h}${status}</div>`;
     const nb = document.getElementById('next'); if (nb) nb.onclick = next;
-    const rp = document.getElementById('replay'); if (rp) rp.onclick = playSound;
+    const rp = document.getElementById('replay'); if (rp) rp.onclick = () => video ? playVideo() : playSound();
+    mountVideo();
     const sk = document.getElementById('skip'); if (sk) sk.onclick = endQuestion;
     const rs = document.getElementById('restart'); if (rs) rs.onclick = () => { if (rs.dataset.sure) resetGame(); else { rs.dataset.sure = 1; rs.textContent = 'Click again to wipe scores'; } };
     const zi = document.getElementById('zimg');
@@ -347,11 +376,11 @@ function Host(){
     </div>`;
     document.getElementById('file').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
-      try { S.game = validate(JSON.parse(await f.text())); setupErr = ''; save(); } catch (err) { setupErr = 'That file did not load: ' + err.message; }
+      try { S.game = validate(JSON.parse(await f.text())); setupErr = ''; save(); gameStore.set(S.game); } catch (err) { setupErr = 'That file did not load: ' + err.message; }
       renderSetup();
     };
     document.getElementById('sample').onclick = async () => {
-      try { const r = await fetch('sample-game.json', { cache: 'no-store' }); S.game = validate(await r.json()); setupErr = ''; save(); } catch (err) { setupErr = 'Could not load the sample: ' + err.message; }
+      try { const r = await fetch('sample-game.json', { cache: 'no-store' }); S.game = validate(await r.json()); setupErr = ''; save(); gameStore.set(S.game); } catch (err) { setupErr = 'Could not load the sample: ' + err.message; }
       renderSetup();
     };
     document.getElementById('open').onclick = () => { S.phase = 'lobby'; S.idx = -1; S.players = {}; S.code = rand(4); save(); startPeer(); render(); };
@@ -412,12 +441,13 @@ function Host(){
     const bars = r.bars ? `<div class="board">${r.bars.map(b => `<div class="bar" style="${b.win ? '' : 'opacity:.55'}"><div>${esc(b.label)}</div>${b.raw ? `<div class="g">${esc(b.n)}</div>` : `<span style="width:${100 * b.n / max}%"></span>`}<div>${b.raw ? '' : b.n}</div></div>`).join('')}</div>` : '';
     const scorers = ranked().filter(p => p.gain > 0).sort((a, b) => b.gain - a.gain).slice(0, 5)
       .map(p => `<span class="chip">${esc(p.name)} +${p.gain}</span>`).join('');
-    const answerHtml = it.kind === 'sound' ? `<div class="row"><div class="huge">${esc(r.correctText)}</div><button class="ghost" id="replay">Hear it again</button></div>`
+    const answerHtml = it.kind === 'sound' && it.video ? `<div class="vrow"><div id="vslot"></div><div><div class="big" style="color:var(--gold)">${esc(r.correctText)}</div><p><button class="ghost" id="replay">Play it again</button></p></div></div>`
+      : it.kind === 'sound' ? `<div class="row"><div class="huge">${esc(r.correctText)}</div><button class="ghost" id="replay">Hear it again</button></div>`
       : it.kind === 'order'
       ? `<div class="board">${it.items.map((s, i) => `<div class="brow" style="grid-template-columns:3ch minmax(0,1fr)"><span>${i + 1}</span><span>${esc(s)}</span></div>`).join('')}</div>`
       : it.kind === 'zoom' ? `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:3vw;align-items:center"><img src="${esc(it.img)}" alt="" style="max-height:46vh;max-width:100%;border-radius:16px;justify-self:end"><div class="big" style="color:var(--gold)">${esc(r.correctText)}</div></div>`
       : `<div class="huge">${esc(r.correctText)}</div>`;
-    return `<div class="stage"><div class="mid muted">${label}</div>${answerHtml}${it.kind === 'zoom' ? '' : bars}
+    return `<div class="stage"><div class="mid muted">${label}</div>${answerHtml}${it.kind === 'zoom' || it.video ? '' : bars}
       <div class="chips">${scorers || '<span class="mid muted">No points this time!</span>'}</div></div>${ctl('Scores →')}`;
   }
   function renderBoard(){
@@ -446,7 +476,10 @@ function Host(){
     if ([' ', 'Enter', 'ArrowRight', 'PageDown'].includes(e.key) && peer && S.phase !== 'final' && S.phase !== 'setup') { e.preventDefault(); next(); }
   });
 
-  if (S.phase !== 'setup' && S.game && S.code) renderResume(); else { S.phase = 'setup'; render(); }
+  gameStore.get().then(g => {
+    S.game = S.game || g;
+    if (S.phase !== 'setup' && S.game && S.code) renderResume(); else { S.phase = 'setup'; render(); }
+  });
 }
 
 /* =====================================================================
