@@ -72,6 +72,11 @@ main{position:relative;z-index:1}
 
 .vrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:3vw;align-items:center}
 #vslot{justify-self:end}
+.vrow:has(.typed){grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}
+.typed{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1vh 1vw}
+.typed button{display:flex;gap:12px;align-items:center;text-align:left;padding:8px 14px;background:#ffffff14;color:var(--cream);font-size:clamp(16px,1.5vw,26px);line-height:1.15;overflow-wrap:anywhere}
+.typed button.ok{background:var(--gold);color:var(--ink)}
+.typed small{display:block;font-size:.75em;opacity:.8}
 #vslot video{display:block;max-height:56vh;max-width:100%;border-radius:16px;background:#000}
 
 /* ---------- Phone ---------- */
@@ -158,6 +163,11 @@ function Host(){
   const rankOf = pid => { const r = ranked(); const me = r.find(x => x.pid === pid); return me ? r.filter(x => x.score > me.score).length + 1 : 0; };
   const joinUrl = () => location.origin + location.pathname + '?g=' + S.code;
   const choicesOf = it => it.kind === 'tf' ? ['True', 'False'] : it.kind === 'vote' ? (it.choices || S.game.family || []) : (it.choices || []);
+  // A sound question with no choices is typed on the phones.
+  const isTyped = it => it.kind === 'sound' && !it.choices;
+  const words = t => String(t).toLowerCase().normalize('NFD').replace(/[^a-z0-9 ]+/g, m => /[\u0300-\u036f']/.test(m) ? '' : ' ').split(' ').filter(Boolean);
+  const typedMatches = (it, text) => { const w = words(text); return (it.accept || []).some(a => { const need = words(a); return need.length && need.every(n => w.some(x => x.startsWith(n))); }); };
+  const TYPED_POINTS = 1000;
   const answerIdx = it => it.kind === 'tf' ? (it.answer ? 0 : 1) : it.answer;
 
   function validate(g){
@@ -168,7 +178,8 @@ function Host(){
       if (it.kind === 'zoom' && !/^data:image\//.test(it.img || '')) throw new Error(`Item ${i+1} (zoom) needs a photo.`);
       if (it.kind === 'sound' && !/^data:audio\//.test(it.audio || '')) throw new Error(`Item ${i+1} (sound) needs an audio clip.`);
       if (it.video && !/^data:video\//.test(it.video)) throw new Error(`Item ${i+1} has a video that can't be read.`);
-      if (['mc','zoom','sound'].includes(it.kind) && (!Array.isArray(it.choices) || typeof it.answer !== 'number')) throw new Error(`Item ${i+1} needs choices and an answer number.`);
+      if (isTyped(it) && typeof it.answer !== 'string') throw new Error(`Item ${i+1} (typed sound) needs its answer as text.`);
+      if (['mc','zoom','sound'].includes(it.kind) && !isTyped(it) && (!Array.isArray(it.choices) || typeof it.answer !== 'number')) throw new Error(`Item ${i+1} needs choices and an answer number.`);
       if (it.kind === 'order' && (!Array.isArray(it.items) || it.items.length < 2)) throw new Error(`Item ${i+1} needs at least 2 things to order.`);
       if (it.kind === 'closest' && typeof it.answer !== 'number') throw new Error(`Item ${i+1} needs a number answer.`);
       if (it.kind === 'vote' && !(it.choices || g.family)) throw new Error(`Item ${i+1} needs choices, or a "family" list at the top.`);
@@ -212,7 +223,7 @@ function Host(){
       const it = item();
       if (it.kind === 'tap') { answers[c.pid] = { v: Math.min(Number(d.v) || 0, 200), at: Date.now() }; return; }
       if (answers[c.pid]) return;
-      answers[c.pid] = { v: d.v, at: Date.now() };
+      answers[c.pid] = { v: isTyped(it) ? String(d.v ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) : d.v, at: Date.now() };
       send(c.pid, { t: 'got' });
       const live = Object.keys(S.players).filter(online);
       if (live.length && live.every(p => answers[p])) endQuestion(); else render();
@@ -228,7 +239,7 @@ function Host(){
       case 'question': {
         if (answers[pid] && item().kind !== 'tap') return { ...base, t: 'got' };
         const it = item();
-        return { ...base, t: 'q', i: S.idx, kind: it.kind, prompt: it.prompt, choices: choicesOf(it), items: S.shuffled, unit: it.unit || '', left: Math.max(0, (qEnd - Date.now()) / 1000) };
+        return { ...base, t: 'q', i: S.idx, kind: it.kind, typed: isTyped(it), prompt: it.prompt, choices: choicesOf(it), items: S.shuffled, unit: it.unit || '', left: Math.max(0, (qEnd - Date.now()) / 1000) };
       }
       case 'reveal': return { ...base, t: 'res', gain: p.gain || 0, rank: rankOf(pid), answered: !!(reveal && reveal.answered[pid]), correct: reveal ? reveal.correctText : '' };
       case 'board': return { ...base, t: 'board', rank: rankOf(pid) };
@@ -283,8 +294,12 @@ function Host(){
       const pts = [1000, 700, 400]; let place = 0;
       list.forEach((x, i) => { if (i > 0 && better(list[i-1], x)) place = i; g[x.p] = pts[place] ?? 150; });
     };
-    let correctText = '', bars = null, extra = '';
-    if (['mc','tf','vote','zoom','sound'].includes(it.kind)) {
+    let correctText = '', bars = null, extra = '', typed = null;
+    if (isTyped(it)) {
+      typed = pids.filter(p => answers[p].v).map(p => ({ pid: p, text: answers[p].v, ok: typedMatches(it, answers[p].v) }));
+      typed.forEach(x => g[x.pid] = x.ok ? TYPED_POINTS : 0);
+      correctText = it.answer;
+    } else if (['mc','tf','vote','zoom','sound'].includes(it.kind)) {
       const ch = choicesOf(it);
       const counts = ch.map(() => 0);
       pids.forEach(p => { const v = answers[p].v; if (Number.isInteger(v) && v >= 0 && v < ch.length) counts[v]++; });
@@ -319,8 +334,15 @@ function Host(){
       correctText = list.length ? `${S.players[list[0].p]?.name} tapped ${list[0].n} times!` : 'Nobody tapped!';
       bars = list.slice(0, 6).map((x, i) => ({ label: S.players[x.p]?.name, n: x.n, win: i === 0 }));
     }
-    reveal = { correctText, bars, answered, extra };
+    reveal = { correctText, bars, answered, extra, typed };
     return g;
+  }
+  // The host can overrule the automatic check of a typed answer.
+  function toggleTyped(pid){
+    const x = reveal && reveal.typed && reveal.typed.find(t => t.pid === pid), p = S.players[pid];
+    if (!x || !p || S.phase !== 'reveal') return;
+    x.ok = !x.ok; p.gain = x.ok ? TYPED_POINTS : 0; p.score += x.ok ? TYPED_POINTS : -TYPED_POINTS;
+    save(); pushState(); render();
   }
 
   /* ---------- rendering ---------- */
@@ -348,6 +370,7 @@ function Host(){
     app.innerHTML = `<div class="tv">${header()}${h}${status}</div>`;
     const nb = document.getElementById('next'); if (nb) nb.onclick = next;
     const rp = document.getElementById('replay'); if (rp) rp.onclick = () => video ? playVideo() : playSound();
+    app.querySelectorAll('[data-judge]').forEach(b => b.onclick = () => toggleTyped(b.dataset.judge));
     mountVideo();
     const sk = document.getElementById('skip'); if (sk) sk.onclick = endQuestion;
     const rs = document.getElementById('restart'); if (rs) rs.onclick = () => { if (rs.dataset.sure) resetGame(); else { rs.dataset.sure = 1; rs.textContent = 'Click again to wipe scores'; } };
@@ -414,6 +437,7 @@ function Host(){
     const got = Object.keys(answers).length;
     let body = '';
     if (['mc','tf','vote','zoom','sound'].includes(it.kind)) body = `<div class="choices">${choicesOf(it).map((c, i) => `<div class="choice" style="background:${COLORS[i % COLORS.length]}">${esc(c)}</div>`).join('')}</div>`;
+    if (isTyped(it)) body = '<div class="mid center">Type your answer on your phone.</div>';
     if (it.kind === 'closest') body = `<div class="mid center">Type your best guess on your phone${it.unit ? ` (in ${esc(it.unit)})` : ''}.</div>`;
     if (it.kind === 'order') body = `<div class="chips">${S.shuffled.map(s => `<span class="chip">${esc(s)}</span>`).join('')}</div><div class="mid muted">Put them in order on your phone.</div>`;
     if (it.kind === 'tap') body = `<div class="huge center">TAP! TAP! TAP!</div>`;
@@ -441,14 +465,15 @@ function Host(){
     const bars = r.bars ? `<div class="board">${r.bars.map(b => `<div class="bar" style="${b.win ? '' : 'opacity:.55'}"><div>${esc(b.label)}</div>${b.raw ? `<div class="g">${esc(b.n)}</div>` : `<span style="width:${100 * b.n / max}%"></span>`}<div>${b.raw ? '' : b.n}</div></div>`).join('')}</div>` : '';
     const scorers = ranked().filter(p => p.gain > 0).sort((a, b) => b.gain - a.gain).slice(0, 5)
       .map(p => `<span class="chip">${esc(p.name)} +${p.gain}</span>`).join('');
-    const answerHtml = it.kind === 'sound' && it.video ? `<div class="vrow"><div id="vslot"></div><div><div class="big" style="color:var(--gold)">${esc(r.correctText)}</div><p><button class="ghost" id="replay">Play it again</button></p></div></div>`
-      : it.kind === 'sound' ? `<div class="row"><div class="huge">${esc(r.correctText)}</div><button class="ghost" id="replay">Hear it again</button></div>`
+    const typed = r.typed ? `<div class="typed">${r.typed.map(x => `<button data-judge="${esc(x.pid)}" class="${x.ok ? 'ok' : ''}" aria-pressed="${x.ok}"><b>${x.ok ? '✓' : '✗'}</b><span><small>${esc(S.players[x.pid]?.name)}</small>${esc(x.text)}</span></button>`).join('')}</div><p class="muted">Host: click an answer to mark it right or wrong.</p>` : '';
+    const answerHtml = it.kind === 'sound' && it.video ? `<div class="vrow"><div id="vslot"></div><div><div class="big" style="color:var(--gold)">${esc(r.correctText)}</div><p><button class="ghost" id="replay">Play it again</button></p>${typed}</div></div>`
+      : it.kind === 'sound' ? `<div class="row"><div class="huge">${esc(r.correctText)}</div><button class="ghost" id="replay">Hear it again</button></div>${typed}`
       : it.kind === 'order'
       ? `<div class="board">${it.items.map((s, i) => `<div class="brow" style="grid-template-columns:3ch minmax(0,1fr)"><span>${i + 1}</span><span>${esc(s)}</span></div>`).join('')}</div>`
       : it.kind === 'zoom' ? `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:3vw;align-items:center"><img src="${esc(it.img)}" alt="" style="max-height:46vh;max-width:100%;border-radius:16px;justify-self:end"><div class="big" style="color:var(--gold)">${esc(r.correctText)}</div></div>`
       : `<div class="huge">${esc(r.correctText)}</div>`;
     return `<div class="stage"><div class="mid muted">${label}</div>${answerHtml}${it.kind === 'zoom' || it.video ? '' : bars}
-      <div class="chips">${scorers || '<span class="mid muted">No points this time!</span>'}</div></div>${ctl('Scores →')}`;
+      ${typed ? '' : `<div class="chips">${scorers || '<span class="mid muted">No points this time!</span>'}</div>`}</div>${ctl('Scores →')}`;
   }
   function renderBoard(){
     const rows = ranked().slice(0, 10).map((p, i) => `<div class="brow ${i === 0 ? 'top' : ''}"><span>${i + 1}</span><span>${esc(p.name)}</span><span class="g">${p.gain ? '+' + p.gain : ''}</span><span>${p.score.toLocaleString()}</span></div>`).join('');
@@ -488,6 +513,7 @@ function Host(){
 function Player(code){
   let pid = store.get('famgame-pid'); if (!pid) { pid = rand(12, 'abcdefghijkmnopqrstuvwxyz23456789'); store.set('famgame-pid', pid); }
   let name = store.get('famgame-name') || '';
+  let draft = { i: -1, text: '' };
   let peer = null, conn = null, joined = false, last = null, cdTimer = null, retry = null, connecting = false, failMsg = '';
 
   function renderJoin(){
@@ -547,7 +573,8 @@ function Player(code){
   function renderQ(d){
     const end = Date.now() + d.left * 1000, total = Math.max(d.left, 1) * 1000;
     let body = '';
-    if (['mc','tf','vote','zoom','sound'].includes(d.kind)) body = `<div class="pchoices">${d.choices.map((c, i) => `<button data-i="${i}" style="background:${COLORS[i % COLORS.length]}">${esc(c)}</button>`).join('')}</div>`;
+    if (d.typed) body = `<form id="tf"><p><input id="txt" maxlength="60" autocomplete="off" placeholder="What do you hear?" required></p><button style="width:100%">Lock it in</button></form>`;
+    else if (['mc','tf','vote','zoom','sound'].includes(d.kind)) body = `<div class="pchoices">${d.choices.map((c, i) => `<button data-i="${i}" style="background:${COLORS[i % COLORS.length]}">${esc(c)}</button>`).join('')}</div>`;
     if (d.kind === 'closest') body = `<form id="cf"><p><input id="num" inputmode="decimal" placeholder="Your guess${d.unit ? ' (' + esc(d.unit) + ')' : ''}" required></p><button style="width:100%">Lock it in</button></form>`;
     if (d.kind === 'order') body = `<div class="ord" id="ord"></div><button id="osub" style="width:100%">Lock it in</button>`;
     if (d.kind === 'tap') body = `<button class="tapbtn" id="tap">TAP!<br><span id="tc">0</span></button>`;
@@ -557,6 +584,15 @@ function Player(code){
     app.querySelectorAll('.pchoices button').forEach(b => b.onclick = () => { answer(Number(b.dataset.i)); show({ ...d, t: 'got' }); });
     const cf = document.getElementById('cf');
     if (cf) cf.onsubmit = e => { e.preventDefault(); const v = parseFloat(document.getElementById('num').value.replace(/[^0-9.\-]/g, '')); if (!isFinite(v)) return; answer(v); show({ ...d, t: 'got' }); };
+    const tf = document.getElementById('tf');
+    let sendTyped = null;
+    if (tf) {
+      const txt = document.getElementById('txt');
+      if (draft.i !== d.i) draft = { i: d.i, text: '' };
+      txt.value = draft.text; txt.oninput = () => { draft.text = txt.value; };
+      sendTyped = () => { const v = txt.value.trim(); if (!v) return; answer(v); show({ ...d, t: 'got' }); };
+      tf.onsubmit = e => { e.preventDefault(); sendTyped(); };
+    }
     if (d.kind === 'order') {
       let list = d.items.slice();
       const draw = () => {
@@ -575,6 +611,7 @@ function Player(code){
     cdTimer = setInterval(() => {
       const left = Math.max(0, end - Date.now()); const b = document.getElementById('bar');
       if (b) b.style.width = (100 * left / total) + '%';
+      if (sendTyped && left < 900) { const go = sendTyped; sendTyped = null; go(); }   // send what's typed before time runs out
       if (!left) clearInterval(cdTimer);
     }, 200);
   }
