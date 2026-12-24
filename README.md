@@ -20,4 +20,5 @@ Item kinds:
 - zoom:    { "kind":"zoom", "prompt":"What is this?", "img":"data:image/...", "fx":50, "fy":50, "zoom":8, "choices":[...], "answer":<index>, "time":20 }  photo starts zoomed in on (fx%,fy%) and zooms out; scored like mc
 - sound:   { "kind":"sound", "prompt":"What's that sound?", "audio":"data:audio/mp4;base64,...", "choices":[...], "answer":<index> }  TV plays the clip (Play again button); scored like mc. Optional "video":"data:video/mp4;base64,..." is shown with the answer.
            Leave out "choices" to have players type: { "kind":"sound", ..., "answer":"A tea kettle", "accept":["kettle","boil water"], "time":60 }. An answer is right when every word of any "accept" entry starts a word in it; the host can click answers on the TV to overrule
-Scoring: mc/tf 500 + up to 500 speed bonus; closest/tap 1000/700/400 then 150; order 1000 x share in right spot; vote 500 with majority, 100 otherwise; typed sound 1000.
+           zoom works the same way without "choices": { "kind":"zoom", ..., "answer":"Grandpa", "accept":["gramps"], "exact":true }. "exact" compares the whole answer, for names that start alike
+Scoring: mc/tf 500 + up to 500 speed bonus; closest/tap 1000/700/400 then 150; order 1000 x share in right spot; vote 500 with majority, 100 otherwise; typed sound 1000; typed zoom 500 + speed bonus.
