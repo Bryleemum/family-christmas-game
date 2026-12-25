@@ -124,6 +124,28 @@ const blobUrl = dataUrl => {
 };
 const rand = (n, abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789') => Array.from({length:n}, () => abc[Math.floor(Math.random()*abc.length)]).join('');
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// Backup route: when a phone can't open a direct connection to the TV (blocked Wi-Fi), the same small
+// messages go through the PeerJS server both sides are already connected to. Looks like a PeerJS connection.
+const RELAY = 'famgame-relay', RELAY_DEAD = 16000;
+function relayLink(peer, dst, sid){
+  const h = {}; let dead = null;
+  const raw = (k, d) => { try { peer.socket.send({ type: 'CANDIDATE', dst, payload: { [RELAY]: k, sid, d } }); } catch {} };
+  const emit = (e, ...a) => (h[e] || []).forEach(f => f(...a));
+  const c = {
+    peer: dst, sid, open: false, relay: true, raw,
+    on(e, f){ (h[e] = h[e] || []).push(f); return c; },
+    send(d){ if (c.open) raw('data', d); },
+    alive(){ clearTimeout(dead); dead = setTimeout(() => c.close(), RELAY_DEAD); },
+    opened(){ if (c.open || c.done) return; c.open = true; emit('open'); },
+    got(d){ emit('data', d); },
+    close(){ if (c.done) return; c.done = true; c.open = false; clearTimeout(dead); clearInterval(c.beat); raw('bye'); emit('close'); }
+  };
+  c.alive();
+  return c;
+}
+const onRelay = (peer, fn) => peer.socket && peer.socket.on('message', m => { const p = m && m.payload; if (p && p[RELAY]) fn(m.src, p[RELAY], p.sid, p.d); });
+
 const code = new URLSearchParams(location.search).get('g');
 
 if (code) Player(code.toUpperCase().replace(/[^A-Z0-9]/g, ''));
@@ -197,9 +219,21 @@ function Host(){
     peerReady = false; peerErr = '';
     peer = new Peer(PREFIX + S.code, { debug: 1 });
     peer.on('open', () => { peerReady = true; peerErr = ''; render(); });
-    peer.on('connection', c => {
+    const adopt = c => {
       c.on('data', d => onData(c, d));
       c.on('close', () => { if (c.pid && conns[c.pid] === c) { delete conns[c.pid]; render(); } });
+    };
+    peer.on('connection', adopt);
+    const links = {}, mine = peer;     // backup-route phones, by their peer id
+    onRelay(mine, (src, k, sid, d) => {
+      let c = links[src];
+      if (k === 'hi') {
+        if (!c || c.done || c.sid !== sid) { c = links[src] = relayLink(mine, src, sid); adopt(c); c.opened(); }
+        c.alive(); return c.raw('ok');
+      }
+      if (!c || c.done || c.sid !== sid) { if (k !== 'bye') relayLink(mine, src, sid).close(); return; }
+      c.alive();
+      if (k === 'data') c.got(d); else if (k === 'ping') c.raw('pong'); else if (k === 'bye') c.close();
     });
     peer.on('disconnected', () => { peerReady = false; render(); setTimeout(() => { try { peer.reconnect(); } catch {} }, 1500); });
     peer.on('error', e => {
@@ -380,7 +414,7 @@ function Host(){
     const rs = document.getElementById('restart'); if (rs) rs.onclick = () => { if (rs.dataset.sure) resetGame(); else { rs.dataset.sure = 1; rs.textContent = 'Click again to wipe scores'; } };
     const zi = document.getElementById('zimg');
     if (zi && S.phase === 'question') { const ms = Math.max(0, qEnd - Date.now()); requestAnimationFrame(() => requestAnimationFrame(() => { zi.style.transition = `transform ${ms}ms linear`; zi.style.transform = 'scale(1)'; })); }
-    if (S.phase === 'lobby') { const q = document.getElementById('qr'); if (q) q.innerHTML = qrSvg(joinUrl()); }
+    if (S.phase === 'lobby') { const q = document.getElementById('qr'); if (q) q.innerHTML = qrSvg(joinUrl() + '&v=2'); }
   }
 
   function renderSetup(){
@@ -536,12 +570,19 @@ function Player(code){
   function connect(){
     if (connecting) return; connecting = true; failMsg = '';
     const giveUp = setTimeout(() => { if (!conn || !conn.open) { failMsg = "Can't reach the TV yet. Check that you're on the home Wi-Fi. Still trying…"; if (!last || last.t === 'connecting') show({ t: 'connecting' }); } }, 12000);
+    const wire = c => {
+      c.on('open', () => {
+        if (conn && conn !== c && conn.open) { try { c.close(); } catch {} return; }
+        conn = c; clearTimeout(giveUp); connecting = false; failMsg = ''; c.send({ t: 'join', pid, name });
+      });
+      c.on('data', d => { if (c === conn) show(d); });
+      const lost = () => { if (c !== conn) return; connecting = false; reconnectSoon(); };
+      c.on('close', lost); c.on('error', lost);
+      return c;
+    };
     const go = () => {
-      conn = peer.connect(PREFIX + code, { reliable: true });
-      conn.on('open', () => { clearTimeout(giveUp); connecting = false; failMsg = ''; conn.send({ t: 'join', pid, name }); });
-      conn.on('data', d => show(d));
-      conn.on('close', () => { connecting = false; reconnectSoon(); });
-      conn.on('error', () => { connecting = false; reconnectSoon(); });
+      const direct = conn = wire(peer.connect(PREFIX + code, { reliable: true })), p = peer;
+      setTimeout(() => { if (p === peer && !p.destroyed && !(conn && conn.open)) startRelay(p, wire, direct); }, useRelay ? 0 : 5000);
     };
     if (peer && !peer.destroyed && peer.open) return go();
     try { peer && peer.destroy(); } catch {}
@@ -549,6 +590,21 @@ function Player(code){
     peer.on('open', go);
     peer.on('error', e => { connecting = false; if (e.type === 'peer-unavailable') failMsg = "Can't find that game. Is the TV still showing the QR code?"; reconnectSoon(); if (last && last.t === 'connecting') show(last); });
     peer.on('disconnected', () => { try { peer.reconnect(); } catch {} });
+  }
+  // Ask for the backup route; whichever route opens first is used.
+  let link = null, useRelay = false;
+  function startRelay(p, wire, direct){
+    if (link && !link.done) return;
+    const c = link = wire(relayLink(p, PREFIX + code, rand(8)));
+    if (!p.relayOn) { p.relayOn = true; onRelay(p, (src, k, sid, d) => {
+      const l = link; if (!l || l.done || l.sid !== sid) return;
+      l.alive();
+      if (k === 'ok') { if (!(conn && conn !== l && conn.open)) { useRelay = true; l.opened(); } else l.close(); }
+      else if (k === 'data') l.got(d); else if (k === 'bye') l.close();
+    }); }
+    c.on('open', () => { try { direct.close(); } catch {} });
+    c.on('close', () => { if (link === c) link = null; if (!conn || !conn.open) { connecting = false; reconnectSoon(); } });
+    c.raw('hi'); c.beat = setInterval(() => c.raw(c.open ? 'ping' : 'hi'), 4000);
   }
   function reconnectSoon(){ clearTimeout(retry); retry = setTimeout(() => { if (!conn || !conn.open) connect(); }, 2500); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && joined && (!conn || !conn.open)) connect(); });

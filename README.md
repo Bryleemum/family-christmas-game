@@ -3,7 +3,7 @@
 TV + phone party game (trivia and mini games, individual points). No accounts needed.
 
 - index.html: whole game. Opened plainly = TV/host screen. Opened with ?g=CODE = phone screen.
-- Networking: PeerJS (lib/peerjs.min.js, v1.5.4) over the free PeerJS cloud server; phones connect peer-to-peer to the TV laptop. Phones should be on the home Wi-Fi.
+- Networking: PeerJS (lib/peerjs.min.js, v1.5.4) over the free PeerJS cloud server; phones connect peer-to-peer to the TV laptop. Phones should be on the home Wi-Fi. If a direct connection doesn't open in 5 seconds, the phone falls back to passing its messages through the PeerJS server (relayLink).
 - Scores are kept in the laptop's localStorage and the loaded game file in IndexedDB, so a refresh offers "Resume".
 - The family's real questions live in a separate .json file loaded on the TV with the file picker, so it never goes online.
 
